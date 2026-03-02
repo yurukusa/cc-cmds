@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>cc-cmds — Bash Command Analysis</title>
+  <style>
+    :root { --bg:#0d1117;--surface:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--cyan:#58d8f0;--yellow:#f7c948;--green:#56d364;--blue:#58a6ff;--purple:#bc8cff;--dim:#8b949e; }
+    *{box-sizing:border-box;margin:0;padding:0;}
+    body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;min-height:100vh;}
+    .container{max-width:820px;margin:0 auto;padding:40px 20px;}
+    h1{font-size:2rem;font-weight:800;color:var(--cyan);margin-bottom:8px;}
+    .subtitle{color:var(--muted);margin-bottom:32px;}
+    .hero{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px;margin-bottom:24px;}
+    .hero-main{font-size:1.5rem;font-weight:700;color:var(--green);margin-bottom:4px;}
+    .hero-sub{color:var(--muted);font-size:0.9rem;margin-bottom:20px;}
+    .stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;}
+    .stat{background:var(--bg);border-radius:10px;padding:16px;text-align:center;}
+    .stat-val{font-size:1.3rem;font-weight:700;color:var(--cyan);}
+    .stat-label{font-size:0.75rem;color:var(--muted);margin-top:2px;}
+    .section{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:24px;margin-bottom:20px;}
+    .section-title{font-size:1rem;font-weight:700;margin-bottom:16px;}
+    .bar-row{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:0.85rem;}
+    .bar-label{width:130px;color:var(--muted);flex-shrink:0;font-size:0.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .bar-track{flex:1;background:var(--bg);border-radius:4px;height:14px;overflow:hidden;}
+    .bar-fill{height:100%;border-radius:4px;transition:width 0.6s ease;}
+    .bar-count{width:75px;text-align:right;color:var(--muted);font-size:0.78rem;flex-shrink:0;}
+    .two-col{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+    .drop-zone{border:2px dashed var(--border);border-radius:14px;padding:48px;text-align:center;cursor:pointer;transition:border-color 0.2s;margin-bottom:24px;}
+    .drop-zone:hover,.drop-zone.drag-over{border-color:var(--cyan);}
+    .drop-zone h2{color:var(--cyan);margin-bottom:8px;}
+    .drop-zone p{color:var(--muted);font-size:0.9rem;}
+    .cmd-box{background:#0d1117;border:1px solid var(--border);border-radius:8px;padding:12px 16px;font-family:monospace;font-size:0.9rem;color:var(--cyan);margin-top:16px;}
+    .insight{background:rgba(88,166,255,0.04);border:1px solid rgba(88,166,255,0.2);border-radius:10px;padding:16px;color:var(--dim);font-size:0.9rem;line-height:1.7;}
+    .hidden{display:none;}
+    @media(max-width:600px){.stats-grid{grid-template-columns:1fr 1fr;}.two-col{grid-template-columns:1fr;}}
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>cc-cmds</h1>
+  <p class="subtitle">What shell commands does Claude Code run most? Drop your <code>~/.claude/projects/</code> folder to find out.</p>
+
+  <div class="drop-zone" id="dropZone">
+    <h2>Drop your ~/.claude/projects/ folder here</h2>
+    <p>Scans session transcripts for Bash tool calls — runs entirely in your browser</p>
+    <div class="cmd-box">npx cc-cmds</div>
+  </div>
+
+  <div id="results" class="hidden">
+    <div class="hero">
+      <div class="hero-main" id="heroMain"></div>
+      <div class="hero-sub" id="heroSub"></div>
+      <div class="stats-grid" id="statsGrid"></div>
+    </div>
+
+    <div class="two-col">
+      <div class="section">
+        <div class="section-title">Command categories</div>
+        <div id="catChart"></div>
+      </div>
+      <div class="section">
+        <div class="section-title">Most used commands</div>
+        <div id="prefixChart"></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Insights</div>
+      <div class="insight" id="insightBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const dropZone = document.getElementById('dropZone');
+const resultsEl = document.getElementById('results');
+
+dropZone.addEventListener('dragover', e=>{e.preventDefault();dropZone.classList.add('drag-over');});
+dropZone.addEventListener('dragleave', ()=>dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', async e=>{
+  e.preventDefault();
+  dropZone.classList.remove('drag-over');
+  const items = [...e.dataTransfer.items];
+  const files = [];
+  async function traverse(entry){
+    if(entry.isFile){
+      if(entry.name.endsWith('.jsonl')) await new Promise(r=>entry.file(f=>{files.push(f);r();}));
+    } else if(entry.isDirectory){
+      const reader = entry.createReader();
+      await new Promise(r=>{
+        reader.readEntries(async entries=>{
+          for(const en of entries) await traverse(en);
+          r();
+        });
+      });
+    }
+  }
+  for(const item of items){
+    const entry = item.webkitGetAsEntry();
+    if(entry) await traverse(entry);
+  }
+  if(files.length===0){dropZone.querySelector('p').textContent='No .jsonl files found — try dropping the ~/.claude/projects/ folder';return;}
+  analyze(files);
+});
+
+function categorize(cmd){
+  const first=(cmd.trim().split(/\s+/)[0]||'').toLowerCase();
+  if(['ls','cat','head','tail','wc','echo','find','grep','awk','sed','sort','uniq','tr','cut','xargs','sleep','date','env','which','type','stat','df','du','ps','kill','pkill','uname','hostname','id','whoami','tee','printf','test','true','false','read'].includes(first)) return 'shell_utils';
+  if(['python','python3','pip','pip3'].includes(first)) return 'python';
+  if(first==='powershell.exe'||first==='powershell') return 'powershell';
+  if(first==='git') return 'git';
+  if(['npm','npx','node','yarn','pnpm','bun'].includes(first)) return 'npm_node';
+  if(['cp','mv','rm','mkdir','rmdir','chmod','chown','touch','ln'].includes(first)) return 'file_ops';
+  if(first.includes('godot')) return 'godot';
+  if(first==='gh') return 'gh_cli';
+  if(['curl','wget'].includes(first)) return 'curl_wget';
+  if(first==='cd') return 'cd';
+  return 'other';
+}
+
+async function analyze(files){
+  let total=0, withTimeout=0, sessionsWithBash=0;
+  const categories={}, prefixes={};
+
+  for(const file of files){
+    const text = await file.text();
+    const lines = text.split('\n');
+    let sessionBash=false;
+    for(const line of lines){
+      if(!line||!line.includes('"Bash"')) continue;
+      let data;
+      try{data=JSON.parse(line);}catch{continue;}
+      const content=data?.message?.content;
+      if(!Array.isArray(content)) continue;
+      for(const block of content){
+        if(block?.type!=='tool_use'||block.name!=='Bash') continue;
+        const cmd=block.input?.command||'';
+        if(!cmd) continue;
+        total++;
+        sessionBash=true;
+        if(block.input?.timeout!=null) withTimeout++;
+        const cat=categorize(cmd);
+        categories[cat]=(categories[cat]||0)+1;
+        const pfx=(cmd.trim().split(/\s+/)[0]||'');
+        if(pfx&&!pfx.startsWith('#')){
+          prefixes[pfx]=(prefixes[pfx]||0)+1;
+        }
+      }
+    }
+    if(sessionBash) sessionsWithBash++;
+  }
+
+  const topPrefixes=Object.entries(prefixes).sort((a,b)=>b[1]-a[1]).slice(0,10).map(([p,c])=>({prefix:p,count:c}));
+  render({total,withTimeout,sessionsWithBash,categories,topPrefixes});
+}
+
+const CAT_COLORS={shell_utils:'var(--cyan)',python:'var(--blue)',powershell:'var(--purple)',git:'var(--green)',npm_node:'var(--yellow)',file_ops:'var(--dim)',bash_script:'var(--green)',godot:'var(--purple)',gh_cli:'var(--blue)',curl_wget:'var(--cyan)',cd:'var(--dim)',other:'var(--dim)'};
+const CAT_LABELS={shell_utils:'Shell utils',python:'Python',powershell:'PowerShell',git:'Git',npm_node:'npm/node',file_ops:'File ops',bash_script:'Bash scripts',godot:'Godot',gh_cli:'gh CLI',curl_wget:'curl/wget',cd:'cd',other:'Other'};
+
+function bar(pct,color){
+  const w=Math.max(1,Math.round(pct*100));
+  return `<div class="bar-track"><div class="bar-fill" style="width:${w}%;background:${color}"></div></div>`;
+}
+
+function render(d){
+  dropZone.classList.add('hidden');
+  resultsEl.classList.remove('hidden');
+
+  const timeoutPct=d.total>0?(d.withTimeout/d.total*100).toFixed(1):0;
+  document.getElementById('heroMain').textContent=`${d.total.toLocaleString()} Bash commands run`;
+  document.getElementById('heroSub').textContent=`Across ${d.sessionsWithBash.toLocaleString()} sessions · ${timeoutPct}% with custom timeout`;
+
+  document.getElementById('statsGrid').innerHTML=[
+    ['Total calls',d.total.toLocaleString(),'var(--cyan)'],
+    ['Sessions',d.sessionsWithBash.toLocaleString(),'var(--yellow)'],
+    ['With timeout',d.withTimeout.toLocaleString(),'var(--green)'],
+  ].map(([label,val,color])=>`<div class="stat"><div class="stat-val" style="color:${color}">${val}</div><div class="stat-label">${label}</div></div>`).join('');
+
+  const sortedCats=Object.entries(d.categories).sort((a,b)=>b[1]-a[1]);
+  const maxCat=sortedCats[0]?.[1]||1;
+  document.getElementById('catChart').innerHTML=sortedCats.map(([cat,count])=>{
+    const pct=d.total>0?(count/d.total*100).toFixed(1):0;
+    const color=CAT_COLORS[cat]||'var(--dim)';
+    return `<div class="bar-row"><div class="bar-label" style="color:${color}">${CAT_LABELS[cat]||cat}</div>${bar(count/maxCat,color)}<div class="bar-count">${pct}%</div></div>`;
+  }).join('');
+
+  const maxPfx=d.topPrefixes[0]?.count||1;
+  document.getElementById('prefixChart').innerHTML=d.topPrefixes.map(({prefix,count})=>{
+    const pct=d.total>0?(count/d.total*100).toFixed(1):0;
+    return `<div class="bar-row"><div class="bar-label" style="color:var(--yellow);font-family:monospace">${prefix}</div>${bar(count/maxPfx,'var(--yellow)')}<div class="bar-count">${count.toLocaleString()}</div></div>`;
+  }).join('');
+
+  const shellPct=d.total>0?(((d.categories.shell_utils||0)/d.total)*100).toFixed(1):0;
+  const top1=d.topPrefixes[0];
+  const grep=d.topPrefixes.find(p=>p.prefix==='grep');
+  document.getElementById('insightBox').innerHTML=`
+    ${d.total.toLocaleString()} Bash calls across ${d.sessionsWithBash.toLocaleString()} sessions.
+    ${shellPct}% are shell utilities — Claude Code loves the terminal.
+    ${top1?`<br><strong>${top1.prefix}</strong> is the most used command at ${top1.count.toLocaleString()} calls.`:''}
+    ${grep?`<br><strong>grep</strong> called ${grep.count.toLocaleString()} times — even though a dedicated Grep tool exists.`:''}
+  `;
+}
+</script>
+</body>
+</html>

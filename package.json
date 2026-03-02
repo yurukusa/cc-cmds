@@ -1,0 +1,27 @@
+{
+  "name": "cc-cmds",
+  "version": "1.0.0",
+  "description": "What shell commands does Claude Code run most? Bash tool analysis — 54,636 calls, cat is #1 at 5,198 times.",
+  "type": "module",
+  "bin": {
+    "cc-cmds": "./cli.mjs"
+  },
+  "scripts": {
+    "start": "node cli.mjs"
+  },
+  "keywords": [
+    "claude-code",
+    "claude",
+    "ai",
+    "developer-tools",
+    "analytics",
+    "bash",
+    "commands",
+    "statistics"
+  ],
+  "author": "yurukusa",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
