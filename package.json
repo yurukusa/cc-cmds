@@ -1,7 +1,7 @@
 {
   "name": "cc-cmds",
   "version": "1.0.0",
-  "description": "What shell commands does Claude Code run most? Bash tool analysis — 54,636 calls, cat is #1 at 5,198 times.",
+  "description": "What shell commands does Claude Code run most? Bash tool analysis \u2014 54,636 calls, cat is #1 at 5,198 times.",
   "type": "module",
   "bin": {
     "cc-cmds": "./cli.mjs"
@@ -23,5 +23,6 @@
   "license": "MIT",
   "engines": {
     "node": ">=18.0.0"
-  }
+  },
+  "homepage": "https://github.com/yurukusa/cc-cmds#readme"
 }
